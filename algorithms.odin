@@ -14,7 +14,7 @@ State :: struct {
 
 Layout :: struct {
     x, y:       []int,
-    w, h:       int, // chip size
+    w, h:       int, // bounding box of all modules, may exceed container size
 }
 
 
@@ -33,11 +33,12 @@ Move :: struct {
 
 Search :: struct {
     modules:        []Module,
+    container:      Container,
     cur, best:      State,
     lay, best_lay:  Layout,
     eval:           Eval_Scratch,
-    cur_cost:       f64,
-    best_cost:      f64,
+    cur_profit:       f64,
+    best_profit:      f64,
     total_moves:    int,
     accepted:       int,
     done:           bool,
@@ -123,7 +124,7 @@ hillclimber :: proc(modules: []Module, time_limit: f64, evaluator: Evaluator) ->
         rotated = slice.clone(hc.best.rotated),
     }
 
-    return {lay, seq, hc.best_cost, time.duration_seconds(time.tick_since(time_start)), "Hillclimber"}
+    return {lay, seq, hc.best_profit, time.duration_seconds(time.tick_since(time_start)), "Hillclimber"}
 }
 
 
@@ -150,8 +151,8 @@ init_hillclimber :: proc (hc: ^Hillclimber, modules: []Module) {
     hc.restart_after = 100 * n
 
     evaluate(modules, hc.cur, &hc.lay, &hc.eval)
-    hc.cur_cost = cost(hc.lay)
-    hc.best_cost = hc.cur_cost
+    hc.cur_profit = profit(hc.modules, hc.cur, hc.lay, hc.container)
+    hc.best_profit = hc.cur_profit
     copy_state(&hc.best, hc.cur)
     copy_layout(&hc.best_lay, hc.lay)
 }
@@ -183,15 +184,16 @@ hill_step :: proc(hc: ^Hillclimber) {
 
     apply_move(&hc.cur, mv)
     evaluate(hc.modules, hc.cur, &hc.lay, &hc.eval)
-    c := cost(hc.lay)
-    delta := c - hc.cur_cost
+
+    p := profit(hc.modules, hc.cur, hc.lay, hc.container)
+    delta := p - hc.cur_profit
 
     // if delta <= 0 {
-    if delta <= 0 {
-        hc.cur_cost = c
+    if delta >= 0 {
+        hc.cur_profit = p
         hc.accepted += 1
-        if c < hc.best_cost {
-            hc.best_cost = c
+        if p > hc.best_profit {
+            hc.best_profit = p
             copy_state(&hc.best, hc.cur)
             copy_layout(&hc.best_lay, hc.lay)
         }
@@ -325,8 +327,20 @@ evaluate :: proc(modules: []Module, s: State, lay: ^Layout, es: ^Eval_Scratch)  
     }
 }
 
-cost :: proc(lay: Layout) -> f64 {
-    return f64(lay.w) * f64(lay.h)
+// old cost procedure
+// profit :: proc(lay: Layout) -> f64 {
+//     return f64(lay.w) * f64(lay.h)
+// }
+
+profit :: proc(modules: []Module, s: State, lay: Layout, c: Container) -> f64 {
+    total := 0
+    for m, i in modules {
+        w, h := dims(m, s.rotated[i])   // use rotated dims, not m.w/m.h
+        if lay.x[i] + w <= c.w && lay.y[i] + h <= c.h {
+            total += m.p
+        }
+    }
+    return f64(total)
 }
 
 
@@ -344,9 +358,9 @@ Annealer :: struct {
 }
 
 
-simulated_annealing :: proc(modules: []Module, time_limit: f64, evaluator: Evaluator) -> Result {
+simulated_annealing :: proc(modules: []Module, container: Container, time_limit: f64, evaluator: Evaluator) -> Result {
     an: Annealer
-    init_annealer(&an, modules[:])
+    init_annealer(&an, modules[:], container)
     defer destroy_annealer(&an)
 
 
@@ -365,13 +379,14 @@ simulated_annealing :: proc(modules: []Module, time_limit: f64, evaluator: Evalu
         rotated = slice.clone(an.best.rotated),
     }
 
-    return {lay, seq, an.best_cost, time.duration_seconds(time.tick_since(time_start)), "Simulated annealing"}
+    return {lay, seq, an.best_profit, time.duration_seconds(time.tick_since(time_start)), "Simulated annealing"}
 }
 
-init_annealer :: proc(an: ^Annealer, modules: []Module) {
+init_annealer :: proc(an: ^Annealer, modules: []Module, container: Container) {
     n := len(modules)
     an^ = {}
     an.modules = modules
+    an.container = container
     an.cur = make_state(n)
     an.best = make_state(n)
     an.lay = make_layout(n)
@@ -393,21 +408,22 @@ init_annealer :: proc(an: ^Annealer, modules: []Module) {
 
 
     evaluate(modules, an.cur, &an.lay, &an.eval)
-    an.cur_cost = cost(an.lay)
-    an.best_cost = an.cur_cost
+    // profit :: proc(modules: []Module, s: State, lay: Layout, c: Container)
+    an.cur_profit = profit(an.modules, an.cur, an.lay, an.container)
+    an.best_profit = an.cur_profit
     copy_state(&an.best, an.cur)
     copy_layout(&an.best_lay, an.lay)
 
-    // see how much an average bad move increases the cost
+    // see how much an average bad move decreases the profit
     // runs the changes, counts, then reverts
     sum, count := 0.0, 0
     for _ in 0 ..< 200 {
         mv := random_move(n, 0)
         apply_move(&an.cur, mv)
         evaluate(modules, an.cur, &an.lay, &an.eval)
-        d := cost(an.lay) - an.cur_cost
-        if d > 0 {
-            sum += d
+        d := profit(an.modules, an.cur, an.lay, an.container) - an.cur_profit
+        if d < 0 {
+            sum += -d
             count += 1
         }
         apply_move(&an.cur, mv)
@@ -415,7 +431,7 @@ init_annealer :: proc(an: ^Annealer, modules: []Module) {
 
     // we took the average bad move
     // make it so average bad move has 90% chance of being accepted
-    avg := count > 0 ? sum / f64(count) : an.cur_cost * 0.1
+    avg := count > 0 ? sum / f64(count) : an.cur_profit * 0.1
 
 
     // initial temp P = e^-delta E / T
@@ -462,22 +478,21 @@ anneal :: proc(an: ^Annealer, time_limit: f64, time_start: time.Tick) {
 anneal_step :: proc(an: ^Annealer) {
     if an.done do return
 
-
     // Divides current temperature change with total temperature change
     progress := math.ln(an.t0 / an.temp) / math.ln(an.t0 / an.t_min)
     mv := random_move(len(an.modules), progress)
 
     apply_move(&an.cur, mv)
     evaluate(an.modules, an.cur, &an.lay, &an.eval)
-    c := cost(an.lay)
-    delta := c - an.cur_cost
+    p := profit(an.modules, an.cur, an.lay, an.container)
+    delta := p - an.cur_profit
 
     // if delta <= 0 {
-    if delta <= 0 || rand.float64() < math.exp(-delta / an.temp) {
-        an.cur_cost = c
+    if delta >= 0 || rand.float64() < math.exp(delta / an.temp) {
+        an.cur_profit = p
         an.accepted += 1
-        if c < an.best_cost {
-            an.best_cost = c
+        if p > an.best_profit {
+            an.best_profit = p
             copy_state(&an.best, an.cur)
             copy_layout(&an.best_lay, an.lay)
         }
@@ -486,12 +501,12 @@ anneal_step :: proc(an: ^Annealer) {
     }
 
     an.total_moves += 1
-    an.moves_at_temp += 1
-    if an.moves_at_temp >= an.moves_per_temp {
-        an.moves_at_temp = 0
-        an.temp *= an.alpha
-        if an.temp < an.t_min do an.done = true
-    }
+    // an.moves_at_temp += 1
+    // if an.moves_at_temp >= an.moves_per_temp {
+    //     an.moves_at_temp = 0
+    //     an.temp *= an.alpha
+    //     if an.temp < an.t_min do an.done = true
+    // }
 }
 
 

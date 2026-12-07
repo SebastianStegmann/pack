@@ -8,7 +8,7 @@ import rl "vendor:raylib"
 // 2D visualization
 // ---------------------------------------------------------------------------
 
-visualize2D :: proc(modules: []Module, results: Result, total_area: int) {
+visualize2D :: proc(modules: []Module, container: Container, results: Result, total_area: int) {
     rl.SetConfigFlags({.WINDOW_RESIZABLE, .MSAA_4X_HINT})
     rl.SetTraceLogLevel(.WARNING)
     rl.InitWindow(1200, 900, fmt.ctprintf("Visualizer – %s", results.algorithm))
@@ -29,6 +29,9 @@ visualize2D :: proc(modules: []Module, results: Result, total_area: int) {
         rl.BeginDrawing()
         rl.ClearBackground(rl.RAYWHITE)
 
+        cont := rl.Rectangle{ox, oy, f32(container.w) * scale, f32(container.h) * scale}
+
+        
         for m, i in modules {
             w, h := dims(m, results.best_seq.rotated[i])
             r := rl.Rectangle{
@@ -37,23 +40,25 @@ visualize2D :: proc(modules: []Module, results: Result, total_area: int) {
                 f32(w) * scale,
                 f32(h) * scale,
             }
-            rl.DrawRectangleRec(r, rl.ColorFromHSV(f32(i) * 137.5, 0.45, 0.95))
-            rl.DrawRectangleLinesEx(r, 1, rl.DARKGRAY)
+
+            // grey all modules outside container
+            inside := lay.x[i] + w <= container.w && lay.y[i] + h <= container.h
+            col := inside ? rl.ColorFromHSV(f32(i) * 137.5, 0.45, 0.95) : rl.Fade(rl.LIGHTGRAY, 0.5)
+
+            rl.DrawRectangleRec(r, col)
+            rl.DrawRectangleLinesEx(r, 1, inside ? rl.DARKGRAY : rl.GRAY)
+
             // add number if big enough
             if r.width > 14 && r.height > 12 {
                 rl.DrawText(fmt.ctprintf("%d", i), i32(r.x) + 3, i32(r.y) + 2, 10, rl.BLACK)
             }
         }
 
-        // Chip outline
-        rl.DrawRectangleLinesEx(
-            {ox, oy, f32(lay.w) * scale, f32(lay.h) * scale},
-            2, rl.RED,
-        )
+        // rl.DrawRectangleLinesEx(cont, 3, rl.RED)
 
         rl.DrawText(
-            fmt.ctprintf("chip %d x %d = %d  |  module area %d | elapsed_time %.1f",
-                lay.w, lay.h, lay.w * lay.h, total_area, results.elapsed_time),
+            fmt.ctprintf("container %d x %d  |  profit %.0f  |  elapsed %.1f s",
+                container.w, container.h, results.best_profit, results.elapsed_time),
             margin, 15, 20, rl.BLACK,
         )
 

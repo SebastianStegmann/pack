@@ -10,7 +10,7 @@ import "core:mem"
 
 // ---------------------------------------------------------------------------
 // Main
-// Takes INSTANCE, gets the modules (and in the future the container)
+// Takes INSTANCE, gets the modules and container
 // Gives modules and time limit to algorithm
 // Returns Result and passes it to visualizer
 // ---------------------------------------------------------------------------
@@ -19,12 +19,11 @@ import "core:mem"
 Result :: struct {
     best_lay: Layout,
     best_seq: State,
-    best_cost: f64,
+    best_profit: f64,
     elapsed_time: f64,
     algorithm: string,
 }
 
-//TODO : add a way to do multiple runs, possibly with different algorithms, calculating averages etc
 
 main :: proc() {
 
@@ -59,15 +58,15 @@ main :: proc() {
     if !ok do return
     defer delete(modules)
 
-    time_limit :: 0.5
+    time_limit :: 10.0
 
     total_area := 0
     for m in modules do total_area += m.w * m.h
 
     avg_time: f64
-    avg_best_cost: f64
+    avg_best_profit: f64
     // overall_best_cost: f64
-    result: Result
+    // result: Result
     runs :: 10
     best_result: Result 
     defer destroy_result(&best_result)
@@ -80,15 +79,18 @@ main :: proc() {
         delete(r.best_seq.rotated)
     }
 
+    fmt.println("instance:", INSTANCE, "runs:", runs, "time limit:", time_limit, "rotation: on")
 
+    fmt.println("container:", container, "first module:", modules[0])
     for r in 0..<runs {
-        result := simulated_annealing(modules[:], time_limit, .Murata)
+        result := simulated_annealing(modules[:], container, time_limit, .Murata)
         // result = hillclimber(modules[:], time_limit, .Murata)
-        fmt.println(result.best_cost)
-        avg_time += result.elapsed_time
-        avg_best_cost += result.best_cost
 
-        if result.best_cost < best_result.best_cost || r == 0 {
+        fmt.println(result.best_profit)
+        avg_time += result.elapsed_time
+        avg_best_profit += result.best_profit
+
+        if result.best_profit > best_result.best_profit || r == 0 {
             destroy_result(&best_result)
             best_result = result
         } else {
@@ -98,12 +100,12 @@ main :: proc() {
     }
 
     fmt.println("Avg time: ", avg_time / runs)
-    fmt.println("Avg best cost: ", avg_best_cost / runs)
-    fmt.println("Best observed cost: ", best_result.best_cost)
+    fmt.println("Avg best profit: ", avg_best_profit / runs)
+    fmt.println("Best observed profit: ", best_result.best_profit)
 
     fmt.println("results:", best_result)
 
-    visualize2D(modules[:], best_result, total_area)
+    visualize2D(modules[:], container, best_result, total_area)
 
 }
 
@@ -120,7 +122,7 @@ Container :: struct {
 }
 
 Module :: struct {
-    id, w, h: int,
+    id, w, h, p: int,
 }
 
 field :: proc(parts: []string, i: int) -> int {
@@ -130,7 +132,7 @@ field :: proc(parts: []string, i: int) -> int {
 
 
 // Format:
-// rect, id, w, h
+// rect, id, w, h, p
 load_instance :: proc(path: string) -> (container: Container, modules: [dynamic]Module, ok: bool) {
     data, err := os.read_entire_file(path, context.allocator)
     if err != nil {
@@ -141,7 +143,7 @@ load_instance :: proc(path: string) -> (container: Container, modules: [dynamic]
 
     it := string(data)
 
-    // skip container
+    // read container
     c : string
     c ,_ = strings.split_lines_iterator(&it)
     c_split := strings.split(c, ", ")
@@ -155,9 +157,8 @@ load_instance :: proc(path: string) -> (container: Container, modules: [dynamic]
         parts := strings.split(line, ", ")
         defer delete(parts)
 
-        m := Module{field(parts, 1), field(parts, 2), field(parts, 3)}
+        m := Module{field(parts, 1), field(parts, 2), field(parts, 3), field(parts, 4)}
         append(&modules, m)
     }
     return container, modules, len(modules) >= 2
 }
-
