@@ -54,7 +54,7 @@ visualize2D :: proc(modules: []Module, container: Container, results: Result, to
             }
         }
 
-        // rl.DrawRectangleLinesEx(cont, 3, rl.RED)
+        rl.DrawRectangleLinesEx(cont, 3, rl.RED)
 
         rl.DrawText(
             fmt.ctprintf("container %d x %d  |  profit %.0f  |  elapsed %.1f s",

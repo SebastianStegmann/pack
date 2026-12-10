@@ -20,6 +20,7 @@ Layout :: struct {
 
 Move_Kind :: enum {
     Swap_Pos,       // swap modules a and b in pos only
+    Swap_Neg,       // swap modules a and b in neg only
     Swap_Both,      // swap modules a and b in pos and neg
     Rotate,         // swap width and height of module
 }
@@ -37,11 +38,12 @@ Search :: struct {
     cur, best:      State,
     lay, best_lay:  Layout,
     eval:           Eval_Scratch,
-    cur_profit:       f64,
-    best_profit:      f64,
+    cur_profit:     f64,
+    best_profit:    f64,
     total_moves:    int,
     accepted:       int,
     done:           bool,
+    best_time:      f64,
 }
 
 
@@ -49,19 +51,28 @@ Search :: struct {
 // General algorithm stuff
 // ---------------------------------------------------------------------------
 
-make_eval_scratch :: proc(kind: Evaluator, n: int) -> (es: Eval_Scratch) {
+make_eval_scratch :: proc(kind: Evaluator, n: int, container: Container) -> (es: Eval_Scratch) {
     es.kind = kind
+    es.container = container
     switch kind {
     case .Murata:       
         es.rank_n = make([]int, n)
     case .Pisinger: 
-        fmt.println("You are trying to do pisinger before it is implemented")
+        es.W   = make([]int, n + 2)
+        es.H   = make([]int, n + 2)
+        es.X   = make([]int, n + 2)
+        es.Y   = make([]int, n + 2)
+        es.pos = make([]int, n + 2)
+        es.at  = make([]int, n + 2)
+        es.nxt = make([]int, n + 2)
+        es.prv = make([]int, n + 2)
     }
     return
 }
 
 destroy_eval_scratch :: proc(sc: ^Eval_Scratch) {
-    delete(sc.rank_n)
+    delete(sc.rank_n); delete(sc.W); delete(sc.H); delete(sc.X); delete(sc.Y);
+    delete(sc.pos); delete(sc.at); delete(sc.nxt); delete(sc.prv)
 }
 
 // ---------------------------------------------------------------------------
@@ -87,137 +98,6 @@ copy_layout :: proc(dst: ^Layout, src: Layout) {
     copy(dst.y, src.y)
     dst.w, dst.h = src.w, src.h
 }
-
-// ---------------------------------------------------------------------------
-// Hillclimber
-// ---------------------------------------------------------------------------
-
-
-Hillclimber :: struct {
-    using search:   Search,
-    since_improve:  int,
-    restart_after:  int,
-    restarts:       int,
-    progress:       f64,
-}
-
-
-hillclimber :: proc(modules: []Module, time_limit: f64, evaluator: Evaluator) -> Result {
-    hc: Hillclimber
-    init_hillclimber(&hc, modules[:])
-    defer destroy_hillcilmber(&hc)
-
-
-    time_start := time.tick_now()
-    hillclimb(&hc, time_limit, time_start)
-
-    lay := Layout{
-        x = slice.clone(hc.best_lay.x),
-        y = slice.clone(hc.best_lay.y),
-        w = hc.best_lay.w,
-        h = hc.best_lay.h,
-    }
-
-    seq := State{
-        pos     = slice.clone(hc.best.pos),
-        neg     = slice.clone(hc.best.neg),
-        rotated = slice.clone(hc.best.rotated),
-    }
-
-    return {lay, seq, hc.best_profit, time.duration_seconds(time.tick_since(time_start)), "Hillclimber"}
-}
-
-
-init_hillclimber :: proc (hc: ^Hillclimber, modules: []Module) {
-    n := len(modules)
-    hc^ = {}
-    hc.modules = modules
-    hc.cur = make_state(n)
-    hc.best = make_state(n)
-    hc.lay = make_layout(n)
-    hc.best_lay = make_layout(n)
-
-    hc.eval = make_eval_scratch(.Murata, n)
-
-    // pos = neg: every module left of the next, one horizontal row.
-    for i in 0 ..< n {
-        hc.cur.pos[i] = i
-        hc.cur.neg[i] = i
-    }
-
-    // i added this because the sequence starting in a row lead to 85% solved for 200 modules
-    rand.shuffle(hc.cur.neg)
-
-    hc.restart_after = 100 * n
-
-    evaluate(modules, hc.cur, &hc.lay, &hc.eval)
-    hc.cur_profit = profit(hc.modules, hc.cur, hc.lay, hc.container)
-    hc.best_profit = hc.cur_profit
-    copy_state(&hc.best, hc.cur)
-    copy_layout(&hc.best_lay, hc.lay)
-}
-
-
-hillclimb :: proc(hc: ^Hillclimber, time_limit: f64, time_start: time.Tick) {
-    CHECK_EVERY :: 1024
-    for !hc.done {
-        for _ in 0 ..< CHECK_EVERY {
-            if hc.done do break
-            hill_step(hc)
-        }
-        if time.duration_seconds(time.tick_since(time_start)) > time_limit {
-            hc.done = true
-        }
-    }
-    // we should consider reheating when it is done before time limit
-    // or make the cooling schedule fit the time limit so it doesnt stop while hot
-}
-
-
-hill_step :: proc(hc: ^Hillclimber) {
-    if hc.done do return
-
-    // Divides current temperature change with total temperature change
-    // progress := math.ln(an.t0 / an.temp) / math.ln(an.t0 / an.t_min)
-    // mv := random_move(len(an.modules), progress)
-    mv := random_move(len(hc.modules), 0) // TODO what should we do wrt progress
-
-    apply_move(&hc.cur, mv)
-    evaluate(hc.modules, hc.cur, &hc.lay, &hc.eval)
-
-    p := profit(hc.modules, hc.cur, hc.lay, hc.container)
-    delta := p - hc.cur_profit
-
-    // if delta <= 0 {
-    if delta >= 0 {
-        hc.cur_profit = p
-        hc.accepted += 1
-        if p > hc.best_profit {
-            hc.best_profit = p
-            copy_state(&hc.best, hc.cur)
-            copy_layout(&hc.best_lay, hc.lay)
-        }
-    } else {
-        apply_move(&hc.cur, mv) // undo
-    }
-
-    hc.total_moves += 1
-    // hc.moves_at_temp += 1
-    // if hc.moves_at_temp >= hc.moves_per_temp {
-    //     hc.moves_at_temp = 0
-    //     hc.temp *= hc.alpha
-    //     if hc.temp < hc.t_min do hc.done = true
-    // }
-}
-
-destroy_hillcilmber:: proc(hc: ^Hillclimber) {
-    delete(hc.cur.pos); delete(hc.cur.neg); delete(hc.cur.rotated)
-    delete(hc.best.pos); delete(hc.best.neg); delete(hc.best.rotated)
-    delete(hc.lay.x); delete(hc.lay.y)
-    delete(hc.best_lay.x); delete(hc.best_lay.y)
-    destroy_eval_scratch(&hc.eval)
-}
-
 // ---------------------------------------------------------------------------
 // Moves
 // ---------------------------------------------------------------------------
@@ -235,6 +115,8 @@ apply_move :: proc(s: ^State, m: Move) {
     switch m.kind {
     case .Swap_Pos:
         swap_ids(s.pos, m.a, m.b)
+    case .Swap_Neg:
+        swap_ids(s.neg, m.a, m.b)
     case .Swap_Both:
         swap_ids(s.pos, m.a, m.b)
         swap_ids(s.neg, m.a, m.b)
@@ -245,7 +127,7 @@ apply_move :: proc(s: ^State, m: Move) {
 
 // progress goes from 0 (hot) to 1 (cold). As in the paper, pos-only swaps
 // are favoured early and rotations late
-random_move :: proc(n: int, progress: f64) -> Move {
+random_move :: proc(n: int, rotation: bool) -> Move {
     // picks a first, 0 1 _2_ 3 4
     // we then pick b from n - 1 list, 0 1 _2_ 3  
     // if b is the same or bigger than a we +1, so it's never the same as a
@@ -253,17 +135,16 @@ random_move :: proc(n: int, progress: f64) -> Move {
     b := rand.int_max(n - 1)
     if b >= a do b += 1
 
-    // start at 50% chance swap, 10% rotate, rest swap_both
-    p_pos := 0.5 - 0.3 * progress
-    p_rot := 0.1 + 0.3 * progress
-    r := rand.float64()
-    switch {
-    case r < p_pos:
-        return {.Swap_Pos, a, b}
-    case r < p_pos + p_rot:
-        return {.Rotate, a, b}
+    kinds := rotation ? 4 : 3
+    switch rand.int_max(kinds) {
+        case 0:
+            return {.Swap_Pos, a, b}
+        case 1:
+            return {.Swap_Neg, a, b}
+        case 2:
+            return {.Swap_Both, a, b}
     }
-    return {.Swap_Both, a, b}
+    return {.Rotate, a, b}
 }
 
 // ---------------------------------------------------------------------------
@@ -273,6 +154,110 @@ random_move :: proc(n: int, progress: f64) -> Move {
 dims :: proc(m: Module, rotated: bool) -> (w, h: int) {
     if rotated do return m.h, m.w
     return m.w, m.h
+}
+
+INF :: max(int) / 2
+
+shades :: proc(X, Y, W, H: []int, a, b: int) -> bool {
+    return X[b] + W[b] <= X[a] + W[a] && Y[b] + H[b] <= Y[a] + H[a]
+}
+
+contour_outside :: proc(es: ^Eval_Scratch, c: Container, S, T: int) -> bool {
+    for q := S; q != T; q = es.nxt[q] {
+        r := es.nxt[q]
+        corner_x := es.X[q] + es.W[q]
+        corner_y := es.Y[r] + es.H[r]
+        if corner_x < c.w && corner_y < c.h do return false
+    }
+    return true
+}
+
+evaluate_seminorm :: proc(modules: []Module, s: State, lay: ^Layout, es: ^Eval_Scratch) {
+    n := len(modules)
+    
+    S := n
+    T := n + 1
+
+    W, H, X, Y := es.W, es.H, es.X, es.Y //from eval scratch
+    pos, at, nxt, prv := es.pos, es.at, es.nxt, es.prv // eval scratch
+
+    // reset everything, this scratch is reused every call
+    for m, id in modules {
+        W[id], H[id] = dims(m, s.rotated[id])
+        X[id] = es.container.w // we do this for the early stop, every modules starts outside the container. 
+                            // when it stops early, we don't need to move modules outside
+                            // so the remaining unmoved containers do not need to be moved as not to be counted as profit
+    }
+
+    // make infinite borders
+    W[S], H[S] = 0, INF
+    W[T], H[T] = INF, 0
+
+    X[S], Y[S] = 0, 0
+    X[T], Y[T] = 0, 0
+
+    pos[S] = 0
+    for m, k in s.pos do pos[m] = k + 1
+    pos[T] = n + 1
+
+    // setup for contour
+    slice.fill(at, -1)
+    at[0] = S
+    at[n + 1] = T
+    nxt[S] = T
+    prv[T] = S
+
+    lay.w, lay.h = 0, 0
+    for h in s.neg {
+        // predecessor scan
+        p := pos[h] - 1
+        for at[p] == -1 do p -= 1
+        i := at[p]
+        j := nxt[i]
+
+        // insert h between i and j
+        // update relation between prev and h
+        prv[h] = i
+        nxt[i] = h
+        // update relation between h and next
+        nxt[h] = j
+        prv[j] = h
+        // add h to contour
+        at[pos[h]] = h
+
+        // place in the corner
+        X[h] = X[i] + W[i]
+        Y[h] = Y[j] + H[j]
+
+        // walking backwards from h in contour
+        q := i
+        for shades(X, Y, W, H, h, q) {  // never starts if its not shading left one
+            r := prv[q]                 // look at next one
+            nxt[r] = h                  // r and h now point at each other since we removed q
+            prv[h] = r                  // 
+            at[pos[q]] = -1             // q is no longer extreme
+            q = r                       // resets so we look at next left
+        }
+
+        // walking forwards
+        q = j 
+        for shades(X, Y, W, H, h, q) {
+            r := nxt[q]
+            prv[r] = h
+            nxt[h] = r
+            at[pos[q]] = -1
+            q = r
+        }
+
+
+        lay.w = max(lay.w, X[h] + W[h])
+        lay.h = max(lay.h, Y[h] + H[h])
+
+        if contour_outside(es, es.container, S, T) do break 
+    }
+
+    copy(lay.x, X[:n]) // copies modules from X excluding S and T
+    copy(lay.y, Y[:n])
 }
 
 evaluate_n2 :: proc(modules: []Module, s: State, lay: ^Layout, rank_n: []int) {
@@ -315,7 +300,11 @@ Evaluator :: enum {
 
 Eval_Scratch :: struct {
     kind: Evaluator,
-    rank_n: []int,
+    rank_n: []int,                  // murata
+    container: Container,           // pisinger
+    W, H, X, Y: []int,              // Pisinger, n + 2 (with sentinels)
+    pos, at, nxt, prv: []int,       // Pisinger contour
+
 }
 
 evaluate :: proc(modules: []Module, s: State, lay: ^Layout, es: ^Eval_Scratch)  {
@@ -323,7 +312,7 @@ evaluate :: proc(modules: []Module, s: State, lay: ^Layout, es: ^Eval_Scratch)  
     case .Murata:
         evaluate_n2(modules, s, lay, es.rank_n)
     case .Pisinger:
-        fmt.println("Pisinger eval requested, not yet implemented")
+        evaluate_seminorm(modules, s, lay, es)
     }
 }
 
@@ -355,12 +344,13 @@ Annealer :: struct {
     t_min, alpha:   f64,
     moves_per_temp: int,
     moves_at_temp:  int,
+    rotation:       bool,
 }
 
 
-simulated_annealing :: proc(modules: []Module, container: Container, time_limit: f64, evaluator: Evaluator) -> Result {
+simulated_annealing :: proc(modules: []Module, container: Container, time_limit: f64, evaluator: Evaluator, rotation: bool) -> Result {
     an: Annealer
-    init_annealer(&an, modules[:], container)
+    init_annealer(&an, modules[:], container, evaluator, rotation)
     defer destroy_annealer(&an)
 
 
@@ -379,10 +369,10 @@ simulated_annealing :: proc(modules: []Module, container: Container, time_limit:
         rotated = slice.clone(an.best.rotated),
     }
 
-    return {lay, seq, an.best_profit, time.duration_seconds(time.tick_since(time_start)), "Simulated annealing"}
+    return {lay, seq, an.best_profit, time.duration_seconds(time.tick_since(time_start)), "Simulated annealing", an.best_time}
 }
 
-init_annealer :: proc(an: ^Annealer, modules: []Module, container: Container) {
+init_annealer :: proc(an: ^Annealer, modules: []Module, container: Container, evaluator: Evaluator, rotation: bool) {
     n := len(modules)
     an^ = {}
     an.modules = modules
@@ -391,9 +381,10 @@ init_annealer :: proc(an: ^Annealer, modules: []Module, container: Container) {
     an.best = make_state(n)
     an.lay = make_layout(n)
     an.best_lay = make_layout(n)
+    an.rotation = rotation
     // an.rank_n = make([]int, n)
 
-    an.eval = make_eval_scratch(.Murata, n)
+    an.eval = make_eval_scratch(evaluator, n, an.container)
 
 
 
@@ -418,7 +409,7 @@ init_annealer :: proc(an: ^Annealer, modules: []Module, container: Container) {
     // runs the changes, counts, then reverts
     sum, count := 0.0, 0
     for _ in 0 ..< 200 {
-        mv := random_move(n, 0)
+        mv := random_move(n, an.rotation)
         apply_move(&an.cur, mv)
         evaluate(modules, an.cur, &an.lay, &an.eval)
         d := profit(an.modules, an.cur, an.lay, an.container) - an.cur_profit
@@ -459,7 +450,7 @@ anneal :: proc(an: ^Annealer, time_limit: f64, time_start: time.Tick) {
             break
         }
         an.temp = an.t0 * math.pow(an.t_min / an.t0, frac)
-        for _ in 0 ..< CHECK_EVERY do anneal_step(an)
+        for _ in 0 ..< CHECK_EVERY do anneal_step(an, time_start)
     }
     // for !an.done {
     //     for _ in 0 ..< CHECK_EVERY {
@@ -475,12 +466,12 @@ anneal :: proc(an: ^Annealer, time_limit: f64, time_start: time.Tick) {
 }
 
 
-anneal_step :: proc(an: ^Annealer) {
+anneal_step :: proc(an: ^Annealer, time_start: time.Tick) {
     if an.done do return
 
     // Divides current temperature change with total temperature change
     progress := math.ln(an.t0 / an.temp) / math.ln(an.t0 / an.t_min)
-    mv := random_move(len(an.modules), progress)
+    mv := random_move(len(an.modules), an.rotation)
 
     apply_move(&an.cur, mv)
     evaluate(an.modules, an.cur, &an.lay, &an.eval)
@@ -488,11 +479,12 @@ anneal_step :: proc(an: ^Annealer) {
     delta := p - an.cur_profit
 
     // if delta <= 0 {
-    if delta >= 0 || rand.float64() < math.exp(delta / an.temp) {
+    if delta >= 0 || rand.float64() < math.exp(delta / an.temp) { // check if the rand.float < is correct and how we should do it
         an.cur_profit = p
         an.accepted += 1
         if p > an.best_profit {
             an.best_profit = p
+            an.best_time = time.duration_seconds(time.tick_since(time_start))
             copy_state(&an.best, an.cur)
             copy_layout(&an.best_lay, an.lay)
         }

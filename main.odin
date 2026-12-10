@@ -22,12 +22,11 @@ Result :: struct {
     best_profit: f64,
     elapsed_time: f64,
     algorithm: string,
+    best_time: f64,
 }
 
 
 main :: proc() {
-
-
     when ODIN_DEBUG {
         track: mem.Tracking_Allocator
         mem.tracking_allocator_init(&track, context.allocator)
@@ -50,15 +49,17 @@ main :: proc() {
         }
     }
 
-
-
-
     container, modules, ok := load_instance(INSTANCE)
 
     if !ok do return
+
     defer delete(modules)
 
-    time_limit :: 10.0
+    runs :: 2
+    percent :: 25
+    rotation :: false
+
+    time_limit := seed_time(len(modules), percent, rotation)
 
     total_area := 0
     for m in modules do total_area += m.w * m.h
@@ -67,7 +68,6 @@ main :: proc() {
     avg_best_profit: f64
     // overall_best_cost: f64
     // result: Result
-    runs :: 10
     best_result: Result 
     defer destroy_result(&best_result)
 
@@ -79,11 +79,11 @@ main :: proc() {
         delete(r.best_seq.rotated)
     }
 
-    fmt.println("instance:", INSTANCE, "runs:", runs, "time limit:", time_limit, "rotation: on")
+    fmt.println("instance:", INSTANCE, "runs:", runs, "time limit:", time_limit, "rotation:", rotation)
 
     fmt.println("container:", container, "first module:", modules[0])
     for r in 0..<runs {
-        result := simulated_annealing(modules[:], container, time_limit, .Murata)
+        result := simulated_annealing(modules[:], container, time_limit, .Pisinger, rotation)
         // result = hillclimber(modules[:], time_limit, .Murata)
 
         fmt.println(result.best_profit)
@@ -102,11 +102,23 @@ main :: proc() {
     fmt.println("Avg time: ", avg_time / runs)
     fmt.println("Avg best profit: ", avg_best_profit / runs)
     fmt.println("Best observed profit: ", best_result.best_profit)
+    fmt.println("Best solution found at: ", best_result.best_time)
 
     fmt.println("results:", best_result)
 
     visualize2D(modules[:], container, best_result, total_area)
+}
 
+seed_time :: proc(n, percent: int, rotation: bool) -> f64 {
+    t: f64
+    switch n {
+    case 30:  t = percent == 25 ? 60  : 240
+    case 50:  t = percent == 25 ? 120 : 240
+    case 100: t = percent == 25 ? 240 : 600
+    case:     t = 600
+    }
+    if rotation do t = min(2 * t, 600)
+    return t
 }
 
 
@@ -115,7 +127,7 @@ main :: proc() {
 // ---------------------------------------------------------------------------
 
 
-INSTANCE :: "data/ep2/ep2-30-W-R-25.2kp"
+INSTANCE :: "data/ep2/ep2-30-S-R-25.2kp"
 
 Container :: struct {
     w, h: int,
@@ -145,7 +157,7 @@ load_instance :: proc(path: string) -> (container: Container, modules: [dynamic]
 
     // read container
     c : string
-    c ,_ = strings.split_lines_iterator(&it)
+    c, _ = strings.split_lines_iterator(&it)
     c_split := strings.split(c, ", ")
     defer delete(c_split)
 
