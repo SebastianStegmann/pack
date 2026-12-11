@@ -1,18 +1,19 @@
 #!/usr/bin/env bash
-# Runs every ep2 instance and writes results/ep2/<instance>.log.
-# Instances with a finished log are skipped, so the script can be restarted.
+# Runs every ep2 instance and writes <out>/<instance>.log.
+# Instances with a finished log in <out> are skipped, so the script can be restarted.
 #
-# Usage:  caffeinate -i ./run_all_ep2.sh [jobs]      (jobs = runs at the same time, default 4)
+# Usage:  ./run_ep2.sh <out folder> [jobs]
+#   e.g.  ./run_ep2.sh results/ep2-test 6
 set -euo pipefail
 
-JOBS=${1:-4}
+export OUT=${1:?"give an output folder, e.g. results/ep2-norot"}
+JOBS=${2:-6}
 
 odin build . -o:speed -out:pack
-mkdir -p results/ep2
+mkdir -p "$OUT"
 
-# each instance file is passed to the small sh script as $1
-ls data/ep2/ep2-[35]0*-75.2kp | xargs -n 1 -P "$JOBS" sh -c '
-    log="results/ep2/$(basename "$1" .2kp).log"
+ls data/ep2/*.2kp | xargs -n 1 -P "$JOBS" sh -c '
+    log="$OUT/$(basename "$1" .2kp).log"
     if grep -q "^best" "$log" 2>/dev/null; then exit 0; fi    # already finished
     echo "start $1"
     ./pack "$1" > "$log" 2>&1

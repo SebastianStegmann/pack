@@ -21,7 +21,8 @@ import "core:math/rand"
 
 INSTANCE :: "data/ep2/ep2-30-S-R-25.2kp"
 TIME :: 0 // used for testing, set to 0 to use same time as paper
-RUNS :: 10
+TIME_FRACTION :: 0.5
+RUNS :: 1
 VISUALIZE :: false
 ROTATION :: false
 
@@ -70,7 +71,7 @@ main :: proc() {
 
     n := len(modules)
 
-    time_limit := TIME == 0 ? seed_time(n, instance_percent(instance), ROTATION) : TIME
+    time_limit := TIME == 0 ? seed_time(n, instance_percent(instance), ROTATION) * TIME_FRACTION : TIME
 
     total_area := 0
     for m in modules do total_area += m.w * m.h
@@ -97,7 +98,7 @@ main :: proc() {
         delete(r.best_seq.rotated)
     }
 
-    fmt.println("instance:", instance, "runs:", RUNS, "time limit:", time_limit, "s", "rotation:", ROTATION)
+    fmt.println("instance:", instance, "runs:", RUNS, "time limit:", time_limit, "s", "fraction:", TIME_FRACTION, "rotation:", ROTATION)
 
     fmt.println("container:", container)
     for r in 0..<RUNS {
