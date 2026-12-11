@@ -3,6 +3,7 @@ pack.sublime-project
 pack.sublime-workspace
 raylib.odin
 data/
+results/
 
 # User-specific files
 *.suo
