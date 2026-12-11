@@ -87,6 +87,10 @@ copy_state :: proc(dst: ^State, src: State) {
     copy(dst.rotated, src.rotated)
 }
 
+// destroy_state :: proc(s: ^State) {
+//     delete(s.a); delete(s.b); delete(s.c)
+// }
+
 // ---------------------------------------------------------------------------
 
 make_layout :: proc(n: int) -> Layout {
@@ -98,6 +102,10 @@ copy_layout :: proc(dst: ^Layout, src: Layout) {
     copy(dst.y, src.y)
     dst.w, dst.h = src.w, src.h
 }
+
+// destroy_layout :: proc(l: ^Layout) {
+//     delete(l.x); delete(l.y); delete(l.z)
+// }
 // ---------------------------------------------------------------------------
 // Moves
 // ---------------------------------------------------------------------------
@@ -369,7 +377,7 @@ simulated_annealing :: proc(modules: []Module, container: Container, time_limit:
         rotated = slice.clone(an.best.rotated),
     }
 
-    return {lay, seq, an.best_profit, time.duration_seconds(time.tick_since(time_start)), "Simulated annealing", an.best_time}
+    return {lay, seq, an.best_profit, time.duration_seconds(time.tick_since(time_start)), "Simulated annealing", an.best_time, an.total_moves}
 }
 
 init_annealer :: proc(an: ^Annealer, modules: []Module, container: Container, evaluator: Evaluator, rotation: bool) {
